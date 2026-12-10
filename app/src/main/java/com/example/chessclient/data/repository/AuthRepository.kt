@@ -5,6 +5,7 @@ import com.example.chessclient.data.remote.ApiResult
 import com.example.chessclient.data.remote.Gateway
 import com.example.chessclient.data.remote.AuthApi
 import com.example.chessclient.data.remote.dto.*
+import com.example.chessclient.di.RefreshClient
 import com.example.chessclient.domain.model.AuthState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,11 +13,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class TokenRefresher @Inject constructor(private val authApi: AuthApi) {
+class TokenRefresher @Inject constructor(
+    @RefreshClient private val refreshAuthApi: AuthApi   // <-- только @RefreshClient экземпляр: без него возникает цикл
+    // OkHttpClient -> AuthAuthenticator -> TokenRefresher -> AuthApi -> OkHttpClient
+) {
     @Volatile var latest: AuthResponse? = null
 
     fun refreshSync(refreshToken: String): AuthResponse? = runCatching {
-        val resp = authApi.refreshSync(RefreshRequest(refreshToken)).execute()
+        val resp = refreshAuthApi.refreshSync(RefreshRequest(refreshToken)).execute()
         if (resp.isSuccessful) resp.body()?.also { latest = it } else null
     }.getOrNull()
 }

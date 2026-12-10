@@ -43,8 +43,8 @@ class GameRepository @Inject constructor(
         val g = gameDao.get(id) ?: return false
         val board = Board().apply { loadFromFen(g.fen) }
         val move = com.github.bhlangonijr.chesslib.move.Move(
-            com.github.bhlangonijr.chesslib.Square.fromValue(from),
-            com.github.bhlangonijr.chesslib.Square.fromValue(to),
+            com.github.bhlangonijr.chesslib.Square.fromValue(from.uppercase()),
+            com.github.bhlangonijr.chesslib.Square.fromValue(to.uppercase()),
             promotion?.let {
                 com.github.bhlangonijr.chesslib.Piece.valueOf(
                     (if (board.sideToMove == Side.WHITE) "WHITE_" else "BLACK_") + it.uppercase()
@@ -108,8 +108,8 @@ class GameRepository @Inject constructor(
 
     companion object {
         private val BotEngine_dummy = com.github.bhlangonijr.chesslib.move.Move(
-            com.github.bhlangonijr.chesslib.Square.fromValue("e2"),
-            com.github.bhlangonijr.chesslib.Square.fromValue("e4")
+            com.github.bhlangonijr.chesslib.Square.E2,
+            com.github.bhlangonijr.chesslib.Square.E4
         )
     }
 }
