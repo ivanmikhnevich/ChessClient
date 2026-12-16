@@ -14,7 +14,9 @@ sealed class AppError {
 
     fun isRetryable(): Boolean = when (this) {
         is Network -> true
-        is Http -> code in listOf(502, 503, 504)
+        // FIX: 429 added. Gateway rate limiting answers 429 + Retry-After; Gateway.call and SendMessageWorker
+        // use this flag to wait and retry instead of dropping the request.
+        is Http -> code in listOf(429, 502, 503, 504)
         else -> false
     }
 }
@@ -24,9 +26,13 @@ fun AppError.toUiMessage(): String = when (this) {
     is AppError.Http -> when (errorCode) {
         "VALIDATION_ERROR" -> fieldErrors.firstOrNull()?.message ?: message
         "MALFORMED_REQUEST" -> "Некорректный запрос."
-        "UNAUTHORIZED", "INVALID_CREDENTIALS" -> "Неверный email или пароль."
-        "REFRESH_TOKEN_INVALID" -> "Сессия истекла. Войдите снова."
+        // FIX: UNAUTHORIZED is an invalid/expired token, not a wrong password (that is INVALID_CREDENTIALS)
+        "UNAUTHORIZED", "REFRESH_TOKEN_INVALID" -> "Сессия истекла. Войдите снова."
+        "INVALID_CREDENTIALS" -> "Неверный email или пароль."
         "FORBIDDEN" -> "Недостаточно прав."
+        // FIX: codes the gateway can return for unknown paths / wrong methods
+        "NOT_FOUND" -> "Ресурс не найден."
+        "METHOD_NOT_ALLOWED" -> "Операция не поддерживается."
         "NOT_YOUR_TURN" -> "Сейчас ход соперника."
         "GAME_NOT_FOUND", "INVITE_NOT_FOUND" -> "Партия или приглашение не найдены."
         "CHAT_NOT_FOUND" -> "Чат не найден."

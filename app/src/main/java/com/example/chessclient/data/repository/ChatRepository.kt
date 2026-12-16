@@ -5,8 +5,8 @@ import com.example.chessclient.data.local.ChatEntity
 import com.example.chessclient.data.local.MessageEntity
 import com.example.chessclient.data.remote.ApiResult
 import com.example.chessclient.data.remote.AppError
-import com.example.chessclient.data.remote.Gateway
 import com.example.chessclient.data.remote.ChatApi
+import com.example.chessclient.data.remote.Gateway
 import com.example.chessclient.data.remote.dto.*
 import com.example.chessclient.domain.model.ChatMessage
 import com.example.chessclient.domain.model.ChatSummary
@@ -61,10 +61,12 @@ class ChatRepository @Inject constructor(
             is ApiResult.Failure -> r
         }
 
+    // FIX: the Idempotency-Key header was sent as "" (the key passed to gateway.call was never used).
+    // The gateway answers 400 VALIDATION_ERROR (field "Idempotency-Key") for an empty key on POST /chats.
+    // Now Gateway.call generates one key per logical call and hands it to the lambda as `key`;
+    // all automatic retries of this call reuse it.
     suspend fun createGameChat(gameId: String): ApiResult<String> =
-        when (val r = gateway.call(idempotencyKey = UUID.randomUUID().toString()) {
-            chatApi.create("", CreateChatRequest("GAME", gameId))
-        }) {
+        when (val r = gateway.call { key -> chatApi.create(key, CreateChatRequest("GAME", gameId)) }) {
             is ApiResult.Success -> {
                 chatDao.upsertChat(ChatEntity(r.data.chatId, "GAME", gameId, "Партия $gameId"))
                 ApiResult.Success(r.data.chatId)
@@ -113,10 +115,13 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    // The Idempotency-Key of a message is its clientMessageId: it is stored in Room, so every attempt
+    // (immediate send, Gateway.call retries, SendMessageWorker after a restart) carries the same key and the
+    // server stores the message once.
     suspend fun trySend(localId: Long, chatId: String, clientMessageId: String, text: String?, attachmentId: String?): ApiResult<Unit> {
         chatDao.updateStatus(localId, "SENDING")
-        return when (val r = gateway.call(idempotencyKey = clientMessageId) {
-            chatApi.send(chatId, "", SendMessageRequest(clientMessageId, text ?: "", attachmentId))
+        return when (val r = gateway.call(idempotencyKey = clientMessageId) { key ->
+            chatApi.send(chatId, key, SendMessageRequest(clientMessageId, text ?: "", attachmentId))
         }) {
             is ApiResult.Success -> {
                 chatDao.markSent(localId, r.data.messageId)
@@ -145,13 +150,15 @@ class ChatRepository @Inject constructor(
             is ApiResult.Failure -> r
         }
 
+    // FIX: same empty-key problem as createGameChat (POST /attachments requires Idempotency-Key).
+    // The multipart body is built from a ByteArray, so it can be sent again on a retry.
     suspend fun uploadAttachment(bytes: ByteArray, fileName: String, mime: String): ApiResult<AttachmentResponse> {
         if (bytes.size > 5 * 1024 * 1024)
             return ApiResult.Failure(AppError.Http(413, "PAYLOAD_TOO_LARGE", "Файл больше 5 МБ", fieldErrors = emptyList(), requestId = null, retryAfterSec = null))
         val part = MultipartBody.Part.createFormData(
             "file", fileName, bytes.toRequestBody(mime.toMediaType())
         )
-        return gateway.call(idempotencyKey = UUID.randomUUID().toString()) { chatApi.upload("", part) }
+        return gateway.call { key -> chatApi.upload(key, part) }
     }
 
     private fun toEntity(chatId: String, dto: MessageDto, outgoing: Boolean): MessageEntity? = runCatching {

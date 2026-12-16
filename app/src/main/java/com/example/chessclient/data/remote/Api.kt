@@ -13,7 +13,8 @@ interface AuthApi {
     @POST("api/v1/auth/guest") suspend fun guest(@Body body: GuestRequest): Response<AuthResponse>
     @POST("api/v1/auth/refresh") suspend fun refresh(@Body body: RefreshRequest): Response<AuthResponse>
     @POST("api/v1/auth/logout") suspend fun logout(@Body body: LogoutRequest): Response<Unit>
-    @POST("auth/refresh") fun refreshSync(@Body body: RefreshRequest): Call<AuthResponse>
+    // FIX: the "api/v1/" prefix was missing -> the gateway answered 404 and token refresh never worked
+    @POST("api/v1/auth/refresh") fun refreshSync(@Body body: RefreshRequest): Call<AuthResponse>
 }
 
 interface GameApi {

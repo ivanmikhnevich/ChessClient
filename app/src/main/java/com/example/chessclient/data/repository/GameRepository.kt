@@ -4,7 +4,6 @@ import com.example.chessclient.data.local.GameDao
 import com.example.chessclient.data.local.GameEntity
 import com.example.chessclient.data.remote.ApiResult
 import com.example.chessclient.data.remote.GameApi
-import com.example.chessclient.data.remote.Gateway
 import com.example.chessclient.data.remote.dto.*
 import com.example.chessclient.domain.model.*
 import com.github.bhlangonijr.chesslib.Board
