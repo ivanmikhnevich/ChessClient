@@ -239,12 +239,13 @@ fun GameSetupScreen(nav: NavHostController, vm: GameSetupViewModel = hiltViewMod
     val c = MaterialTheme.chess
 
     LaunchedEffect(s.createdGameId) {
-        s.createdGameId?.let { id ->
-            if (s.createdAsGuest || s.createdGameId != null) {
-                // если сервер вернул WAITING — лобби, иначе доска
-                nav.navigate(Routes.board(id, "LOCAL")) // корректируется после создания
-            }
+        val id = s.createdGameId ?: return@LaunchedEffect
+        when {
+            s.createdMode == GameMode.NETWORK && s.createdWaiting -> nav.navigate(Routes.lobby(id))
+            s.createdMode == GameMode.NETWORK -> nav.navigate(Routes.board(id, "NETWORK"))
+            else -> nav.navigate(Routes.board(id, "LOCAL"))
         }
+        vm.onNavigated()
     }
 
     AppBackground {
@@ -258,6 +259,23 @@ fun GameSetupScreen(nav: NavHostController, vm: GameSetupViewModel = hiltViewMod
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 StaggerIn(0, Modifier.fillMaxWidth()) {
+                    SetupSection("Режим") {
+                        ChoiceRow(
+                            options = listOf(GameMode.LOCAL_BOT, GameMode.LOCAL, GameMode.NETWORK).map { m ->
+                                m to when (m) {
+                                    GameMode.LOCAL_BOT -> "🤖 С ботом"
+                                    GameMode.LOCAL -> "📱 Вдвоём"
+                                    GameMode.NETWORK -> "🌐 По сети"
+                                }
+                            },
+                            selected = s.mode,
+                            onSelect = { m -> vm.update { it.copy(mode = m) } }
+                        )
+                    }
+                }
+
+// цвет не нужен, если двое играют на одном устройстве
+                AnimatedVisibility(visible = s.mode != GameMode.LOCAL) {
                     SetupSection("Ваш цвет") {
                         ChoiceRow(
                             options = ColorChoice.entries.map { ch ->
@@ -272,33 +290,8 @@ fun GameSetupScreen(nav: NavHostController, vm: GameSetupViewModel = hiltViewMod
                         )
                     }
                 }
-                StaggerIn(1, Modifier.fillMaxWidth()) {
-                    SetupSection("Соперник") {
-                        ChoiceRow(
-                            options = OpponentType.entries.map { o ->
-                                o to (if (o == OpponentType.BOT) "🤖 Бот" else "👤 Человек")
-                            },
-                            selected = s.opponent,
-                            onSelect = { o -> vm.update { it.copy(opponent = o) } }
-                        )
-                    }
-                }
-                StaggerIn(2, Modifier.fillMaxWidth()) {
-                    SetupSection("Режим") {
-                        ChoiceRow(
-                            options = GameMode.entries.map { m ->
-                                m to when (m) {
-                                    GameMode.LOCAL -> "📱 С человеком"
-                                    GameMode.LOCAL_BOT -> "🤖 С ботом"
-                                    GameMode.NETWORK -> "🌐 Сеть"
-                                }
-                            },
-                            selected = s.mode,
-                            onSelect = { m -> vm.update { it.copy(mode = m) } }
-                        )
-                    }
-                }
-                AnimatedVisibility(visible = s.opponent == OpponentType.BOT) {
+
+                AnimatedVisibility(visible = s.mode == GameMode.LOCAL_BOT) {
                     SetupSection("Уровень бота") {
                         ChoiceRow(
                             options = BotLevel.entries.map { l ->
@@ -313,15 +306,27 @@ fun GameSetupScreen(nav: NavHostController, vm: GameSetupViewModel = hiltViewMod
                         )
                     }
                 }
-                StaggerIn(3, Modifier.fillMaxWidth()) {
-                    SetupSection("Контроль времени (опционально)") {
-                        ChoiceRow<String?>(
-                            options = listOf<String?>(null, "300", "600", "1800").map { tc ->
-                                tc to (tc?.let { "${it.toInt() / 60} мин" } ?: "∞ Без")
-                            },
-                            selected = s.timeControl,
-                            onSelect = { tc -> vm.update { it.copy(timeControl = tc) } }
-                        )
+
+                AnimatedVisibility(visible = s.mode == GameMode.NETWORK) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SetupSection("Соперник") {
+                            ChoiceRow(
+                                options = OpponentType.entries.map { o ->
+                                    o to (if (o == OpponentType.BOT) "🤖 Бот на сервере" else "👤 Человек онлайн")
+                                },
+                                selected = s.opponent,
+                                onSelect = { o -> vm.update { it.copy(opponent = o) } }
+                            )
+                        }
+                        SetupSection("Контроль времени (опционально)") {
+                            ChoiceRow<String?>(
+                                options = listOf<String?>(null, "300", "600", "1800").map { tc ->
+                                    tc to (tc?.let { "${it.toInt() / 60} мин" } ?: "∞ Без")
+                                },
+                                selected = s.timeControl,
+                                onSelect = { tc -> vm.update { it.copy(timeControl = tc) } }
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))

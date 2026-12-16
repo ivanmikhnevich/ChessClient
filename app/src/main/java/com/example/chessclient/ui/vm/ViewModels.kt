@@ -43,14 +43,15 @@ class HomeViewModel @Inject constructor(
 
 data class SetupState(
     val color: ColorChoice = ColorChoice.RANDOM,
-    val opponent: OpponentType = OpponentType.BOT,
-    val mode: GameMode = GameMode.LOCAL,
+    val opponent: OpponentType = OpponentType.HUMAN,   // используется только для NETWORK
+    val mode: GameMode = GameMode.LOCAL_BOT,           // было LOCAL
     val botLevel: BotLevel = BotLevel.MEDIUM,
     val timeControl: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
     val createdGameId: String? = null,
-    val createdAsGuest: Boolean = false
+    val createdMode: GameMode? = null,
+    val createdWaiting: Boolean = false
 )
 
 @HiltViewModel
@@ -68,32 +69,35 @@ class GameSetupViewModel @Inject constructor(
         val s = _state.value
         viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
-            val myColor = when (s.color) {
-                ColorChoice.WHITE -> PieceColor.WHITE
-                ColorChoice.BLACK -> PieceColor.BLACK
-                ColorChoice.RANDOM -> if (kotlin.random.Random.nextBoolean()) PieceColor.WHITE else PieceColor.BLACK
-            }
             when (s.mode) {
-                GameMode.LOCAL -> {
-                    // Игра с человеком на одном устройстве
+                GameMode.LOCAL, GameMode.LOCAL_BOT -> {
+                    val myColor = when (s.color) {
+                        ColorChoice.WHITE -> PieceColor.WHITE
+                        ColorChoice.BLACK -> PieceColor.BLACK
+                        ColorChoice.RANDOM ->
+                            if (kotlin.random.Random.nextBoolean()) PieceColor.WHITE else PieceColor.BLACK
+                    }
                     val id = gameRepository.createLocalGame(s.mode, s.botLevel, myColor)
-                    _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
+                    _state.update { it.copy(loading = false, createdGameId = id, createdMode = s.mode) }
                 }
-                GameMode.LOCAL_BOT -> {
-                    // Игра с ботом на одном устройстве
-                    val id = gameRepository.createLocalGame(s.mode, s.botLevel, myColor)
-                    _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
-                }
-                GameMode.NETWORK -> when (val r = gameRepository.createNetworkGame(s.color, s.opponent == OpponentType.BOT, s.timeControl)) {
-                    is ApiResult.Success -> {
-                        val id = r.data.gameId
-                        _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
+                GameMode.NETWORK -> when (val r = gameRepository.createNetworkGame(
+                    s.color, s.opponent == OpponentType.BOT, s.timeControl
+                )) {
+                    is ApiResult.Success -> _state.update {
+                        it.copy(
+                            loading = false,
+                            createdGameId = r.data.gameId,
+                            createdMode = GameMode.NETWORK,
+                            createdWaiting = r.data.status == "WAITING"
+                        )
                     }
                     is ApiResult.Failure -> _state.update { it.copy(loading = false, error = r.error.toUiMessage()) }
                 }
             }
         }
     }
+
+    fun onNavigated() { _state.update { it.copy(createdGameId = null, createdMode = null) } }
 }
 
 // ───────────────────────── Lobby ────────────────────────────
