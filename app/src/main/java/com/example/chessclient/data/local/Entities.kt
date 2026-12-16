@@ -16,7 +16,8 @@ data class GameEntity(
     val resultReason: String? = null,
     val inviteCode: String? = null,
     val version: Long = 0,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val playerColor: String = "WHITE"
 )
 
 @Entity(tableName = "chats", indices = [Index("chatId")])

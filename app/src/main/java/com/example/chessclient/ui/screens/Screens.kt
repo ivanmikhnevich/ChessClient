@@ -287,7 +287,11 @@ fun GameSetupScreen(nav: NavHostController, vm: GameSetupViewModel = hiltViewMod
                     SetupSection("Режим") {
                         ChoiceRow(
                             options = GameMode.entries.map { m ->
-                                m to (if (m == GameMode.LOCAL) "📱 Одно устройство" else "🌐 Сеть")
+                                m to when (m) {
+                                    GameMode.LOCAL -> "📱 С человеком"
+                                    GameMode.LOCAL_BOT -> "🤖 С ботом"
+                                    GameMode.NETWORK -> "🌐 Сеть"
+                                }
                             },
                             selected = s.mode,
                             onSelect = { m -> vm.update { it.copy(mode = m) } }

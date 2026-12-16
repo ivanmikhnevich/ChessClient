@@ -1,7 +1,7 @@
 package com.example.chessclient.domain.model
 
 enum class PieceColor { WHITE, BLACK }
-enum class GameMode { LOCAL, NETWORK }
+enum class GameMode { LOCAL, LOCAL_BOT, NETWORK }
 enum class OpponentType { HUMAN, BOT }
 enum class BotLevel(val depth: Int) { EASY(2), MEDIUM(2), HARD(3) }
 enum class ColorChoice { WHITE, BLACK, RANDOM }

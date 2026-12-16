@@ -9,6 +9,7 @@ import com.example.chessclient.data.remote.dto.*
 import com.example.chessclient.domain.model.*
 import com.github.bhlangonijr.chesslib.Board
 import com.github.bhlangonijr.chesslib.Side
+import com.github.bhlangonijr.chesslib.Square
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 import javax.inject.Inject
@@ -18,20 +19,31 @@ import javax.inject.Singleton
 class GameRepository @Inject constructor(
     private val gameApi: GameApi,
     private val gameDao: GameDao,
-    private val gateway: Gateway
+    private val gateway: Gateway,
+    private val botEngine: BotEngine
 ) {
 
     suspend fun createLocalGame(mode: GameMode, botLevel: BotLevel, myColor: PieceColor): String {
         val board = Board()
-        if (mode == GameMode.LOCAL && myColor == PieceColor.BLACK) {
-            board.doMove(BotEngine_dummy)
-        }
         val id = UUID.randomUUID().toString()
+
+        // Если игрок выбрал чёрных и режим с ботом, бот делает первый ход
+        if (mode == GameMode.LOCAL_BOT && myColor == PieceColor.BLACK) {
+            val botMove = botEngine.bestMove(board, botLevel.ordinal + 1)
+            if (botMove != null) {
+                board.doMove(botMove)
+            }
+        }
+
         gameDao.upsert(
             GameEntity(
-                gameId = id, mode = if (mode == GameMode.LOCAL) "LOCAL_HUMAN" else "LOCAL_BOT",
-                botLevel = botLevel.ordinal, fen = board.fen, moves = "",
-                status = "ACTIVE"
+                gameId = id,
+                mode = mode.name,  // LOCAL, LOCAL_BOT или NETWORK
+                botLevel = botLevel.ordinal,
+                fen = board.fen,
+                moves = "",
+                status = "ACTIVE",
+                playerColor = myColor.name  // сохранить цвет игрока
             )
         )
         return id
@@ -42,20 +54,18 @@ class GameRepository @Inject constructor(
     suspend fun applyLocalMove(id: String, from: String, to: String, promotion: String?): Boolean {
         val g = gameDao.get(id) ?: return false
         val board = Board().apply { loadFromFen(g.fen) }
-        val move = com.github.bhlangonijr.chesslib.move.Move(
-            com.github.bhlangonijr.chesslib.Square.fromValue(from.uppercase()),
-            com.github.bhlangonijr.chesslib.Square.fromValue(to.uppercase()),
-            promotion?.let {
-                com.github.bhlangonijr.chesslib.Piece.valueOf(
-                    (if (board.sideToMove == Side.WHITE) "WHITE_" else "BLACK_") + it.uppercase()
-                )
-            }
+        val move = buildMove(
+            Square.fromValue(from.uppercase()),
+            Square.fromValue(to.uppercase()),
+            board.sideToMove,
+            parsePromotion(promotion)
         )
-        if (!board.legalMoves().contains(move)) return false
+        if (board.legalMoves().none { it.sameAs(move) }) return false
         board.doMove(move)
         gameDao.upsert(
             g.copy(
-                fen = board.fen, moves = (g.moves + " " + move.toString()).trim(),
+                fen = board.fen,
+                moves = (g.moves + " " + move.toString()).trim(),
                 updatedAt = System.currentTimeMillis()
             )
         )

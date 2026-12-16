@@ -23,6 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 
 // ─────────────────────────── Home ───────────────────────────
 
@@ -72,17 +75,19 @@ class GameSetupViewModel @Inject constructor(
             }
             when (s.mode) {
                 GameMode.LOCAL -> {
+                    // Игра с человеком на одном устройстве
+                    val id = gameRepository.createLocalGame(s.mode, s.botLevel, myColor)
+                    _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
+                }
+                GameMode.LOCAL_BOT -> {
+                    // Игра с ботом на одном устройстве
                     val id = gameRepository.createLocalGame(s.mode, s.botLevel, myColor)
                     _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
                 }
                 GameMode.NETWORK -> when (val r = gameRepository.createNetworkGame(s.color, s.opponent == OpponentType.BOT, s.timeControl)) {
                     is ApiResult.Success -> {
                         val id = r.data.gameId
-                        if (r.data.status == "WAITING") {
-                            _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
-                        } else {
-                            _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
-                        }
+                        _state.update { it.copy(loading = false, createdGameId = id, createdAsGuest = false) }
                     }
                     is ApiResult.Failure -> _state.update { it.copy(loading = false, error = r.error.toUiMessage()) }
                 }
@@ -195,6 +200,7 @@ class BoardViewModel @Inject constructor(
 
     private var gameId: String = savedStateHandle.get<String>("gameId") ?: ""
     private var isNetwork = savedStateHandle.get<String>("mode") == "NETWORK"
+    private var isBotGame = false
     private var expectedVersion: Long = 0
     private var uiSettings: UiSettings = UiSettings()
     private var timerJob: Job? = null
@@ -212,14 +218,25 @@ class BoardViewModel @Inject constructor(
         gameRepository.observeLocalGame(gameId).collect { g ->
             if (g == null) return@collect
             board.loadFromFen(g.fen)
+
+            val playerColor = PieceColor.valueOf(g.playerColor)
+            isBotGame = g.mode == "LOCAL_BOT"
+            val playerSide = sideOf(playerColor)
+
             _ui.update {
                 it.copy(
-                    fen = g.fen, moves = g.moves.split(" ").filter { m -> m.isNotBlank() },
+                    fen = g.fen,
+                    moves = g.moves.split(" ").filter { m -> m.isNotBlank() },
                     status = GameStatus.valueOf(g.status),
                     resultWinner = g.resultWinner?.let { w -> PieceColor.valueOf(w) },
                     resultReason = g.resultReason,
                     finished = g.status == "FINISHED",
-                    isMyTurn = board.sideToMove == Side.WHITE
+                    myColor = playerColor,
+                    isMyTurn = if (isBotGame) {
+                        board.sideToMove == playerSide  // ход игрока только если его цвет ходит
+                    } else {
+                        true  // в hot-seat всегда можно ходить
+                    }
                 )
             }
         }
@@ -277,37 +294,37 @@ class BoardViewModel @Inject constructor(
     }
 
     private fun applyServerMove(from: String, to: String, promotion: String?) {
-        val mv = Move(Square.fromValue(from), Square.fromValue(to), promotion?.let {
-            Piece.valueOf((if (board.sideToMove == Side.WHITE) "WHITE_" else "BLACK_") + it)
-        })
-        if (board.legalMoves().contains(mv)) board.doMove(mv)
+        val f = Square.fromValue(from.uppercase())
+        val t = Square.fromValue(to.uppercase())
+        val mv = buildMove(f, t, board.sideToMove, parsePromotion(promotion))
+        if (board.legalMoves().any { it.sameAs(mv) }) board.doMove(mv)
         _ui.update {
-            it.copy(fen = board.fen, moves = it.moves + mv.san, lastMove = Square.fromValue(from) to Square.fromValue(to),
-                isMyTurn = !it.isMyTurn)
+            it.copy(fen = board.fen, moves = it.moves + (mv.san ?: mv.toString()),
+                lastMove = f to t, isMyTurn = !it.isMyTurn)
         }
     }
 
     fun onSquareClick(sq: Square) {
         val s = _ui.value
-        if (s.finished || (!isNetwork && !s.isMyTurn) || (isNetwork && !s.isMyTurn)) return
+        if (s.finished || !s.isMyTurn) return
         val selected = s.selected
-        if (selected == null) {
-            val p = board.getPiece(sq)
-            if (p != null && p != Piece.NONE && p.pieceSide == sideOf(s.myColor) && isMySideToMove()) {
-                select(sq)
-            }
-        } else if (sq == selected) {
-            _ui.update { it.copy(selected = null, legalTargets = emptyList()) }
-        } else if (sq in s.legalTargets) {
-            attemptMove(selected, sq)
-        } else {
-            select(sq)
+        val piece = board.getPiece(sq)
+        val isOwnPiece = piece != null && piece != Piece.NONE && canMoveSide(piece.pieceSide)
+
+        when {
+            selected == null -> if (isOwnPiece) select(sq)
+            sq == selected -> _ui.update { it.copy(selected = null, legalTargets = emptyList()) }
+            // don't depend on s.legalTargets: it's empty when highlighting is disabled
+            board.legalMoves().any { it.from == selected && it.to == sq } -> attemptMove(selected, sq)
+            isOwnPiece -> select(sq)
+            else -> _ui.update { it.copy(selected = null, legalTargets = emptyList()) }
         }
     }
 
-    private fun isMySideToMove(): Boolean {
-        val mySide = sideOf(_ui.value.myColor)
-        return if (isNetwork) board.sideToMove == mySide else true // hot-seat: любая сторона
+    private fun canMoveSide(side: Side): Boolean {
+        if (side != board.sideToMove) return false
+        // network and bot games: only your own colour; hot-seat: whoever is to move
+        return if (isNetwork || isBotGame) side == sideOf(_ui.value.myColor) else true
     }
 
     private fun sideOf(c: PieceColor) = if (c == PieceColor.WHITE) Side.WHITE else Side.BLACK
@@ -335,50 +352,58 @@ class BoardViewModel @Inject constructor(
     }
 
     private fun doMoveWithPolicy(from: Square, to: Square, promotion: PieceType?) {
-        if (_ui.value.confirmMove) {
-            val mv = Move(from, to, promotion?.let {
-                Piece.valueOf((if (board.sideToMove == Side.WHITE) "WHITE_" else "BLACK_") + it.name)
-            })
-
-            // подтверждение реализовано в UI через диалог; здесь сразу выполняем
-            executeMove(from, to, promotion, mv.san)
-        } else {
-            executeMove(from, to, promotion, Move(from, to, promotion?.let {
-                Piece.valueOf((if (board.sideToMove == Side.WHITE) "WHITE_" else "BLACK_") + it.name)
-            }).san)
-        }
-    }
-
-    private fun executeMove(from: Square, to: Square, promotion: PieceType?, san: String) {
-        val backupFen = board.fen
-        val backupMoves = _ui.value.moves
-        val mv = Move(from, to, promotion?.let {
-            Piece.valueOf((if (board.sideToMove == Side.WHITE) "WHITE_" else "BLACK_") + it.name)
-        })
-
-        board.doMove(mv)
-        _ui.update {
-            it.copy(fen = board.fen, moves = it.moves + mv.san, selected = null, legalTargets = emptyList(),
-                lastMove = from to to)
-        }
-        if (!isNetwork) {
-            viewModelScope.launch { onLocalMoveApplied() }
+        val mv = buildMove(from, to, board.sideToMove, promotion)
+        if (board.legalMoves().none { it.sameAs(mv) }) {
+            _ui.update { it.copy(error = "Нелегальный ход", selected = null, legalTargets = emptyList()) }
             return
         }
-        // Сеть: оптимистично применён, отправляем с expectedVersion
-        _ui.update { it.copy(isMyTurn = false) }
-        viewModelScope.launch {
-            when (val r = gameRepository.sendMove(gameId, from.value(), to.value(), promotion?.name, expectedVersion)) {
-                is ApiResult.Success -> expectedVersion = r.data.version
-                is ApiResult.Failure -> {
-                    // Откат
-                    board.loadFromFen(backupFen)
-                    _ui.update {
-                        it.copy(fen = backupFen, moves = backupMoves, isMyTurn = true,
-                            error = r.error.toUiMessage())
-                    }
-                    if (r.error is AppError.Http && r.error.errorCode == "VERSION_CONFLICT") resync()
+        executeMove(from, to, promotion)
+    }
+
+    private fun executeMove(from: Square, to: Square, promotion: PieceType?) {
+        val backupFen = board.fen
+        val backupMoves = _ui.value.moves
+        val mv = buildMove(from, to, board.sideToMove, promotion)
+
+        try {
+            board.doMove(mv)
+            val san = mv.san ?: mv.toString()
+
+            _ui.update {
+                it.copy(
+                    fen = board.fen, moves = it.moves + san,
+                    selected = null, legalTargets = emptyList(),
+                    lastMove = from to to, error = null
+                )
+            }
+
+            if (!isNetwork) {
+                viewModelScope.launch {
+                    // persist the player's move first, so the DB and the bot's move stay in sync
+                    gameRepository.applyLocalMove(gameId, from.value(), to.value(), promotion?.name)
+                    onLocalMoveApplied()
                 }
+                return
+            }
+
+            _ui.update { it.copy(isMyTurn = false) }
+            viewModelScope.launch {
+                when (val r = gameRepository.sendMove(gameId, from.value(), to.value(), promotion?.name, expectedVersion)) {
+                    is ApiResult.Success -> expectedVersion = r.data.version
+                    is ApiResult.Failure -> {
+                        board.loadFromFen(backupFen)
+                        _ui.update {
+                            it.copy(fen = backupFen, moves = backupMoves, isMyTurn = true,
+                                error = r.error.toUiMessage())
+                        }
+                        if (r.error is AppError.Http && r.error.errorCode == "VERSION_CONFLICT") resync()
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            board.loadFromFen(backupFen)
+            _ui.update {
+                it.copy(fen = backupFen, moves = backupMoves, error = "Ошибка хода: ${e.message}")
             }
         }
     }
@@ -393,25 +418,64 @@ class BoardViewModel @Inject constructor(
     private suspend fun onLocalMoveApplied() {
         val g = gameRepository.observeLocalGame(gameId).first() ?: return
         val isBotGame = g.mode == "LOCAL_BOT"
+
         if (board.isMated) {
             val winner = if (board.sideToMove == Side.WHITE) PieceColor.BLACK else PieceColor.WHITE
             gameRepository.finishLocal(gameId, winner, "checkmate")
+            _ui.update { it.copy(finished = true, status = GameStatus.FINISHED, resultWinner = winner, resultReason = "checkmate") }
             return
         }
+
         if (board.isStaleMate || board.isDraw) {
             gameRepository.finishLocal(gameId, null, "draw")
+            _ui.update { it.copy(finished = true, status = GameStatus.FINISHED, resultReason = "draw") }
             return
         }
-        if (isBotGame) {
+
+        if (isBotGame && board.sideToMove != sideOf(_ui.value.myColor)) {
             _ui.update { it.copy(isMyTurn = false) }
-            delay(400) // имитация «раздумий»
-            val botMove = botEngine.bestMove(board, g.botLevel + 1)
+            delay(400)
+
+            val snapshot = Board().apply { loadFromFen(board.fen) }
+            val botMove = withContext(Dispatchers.Default) {
+                botEngine.bestMove(snapshot, g.botLevel + 1)
+            }
             if (botMove != null) {
-                board.doMove(botMove)
-                gameRepository.applyLocalMove(gameId, botMove.from.value(), botMove.to.value(), botMove.promotion?.name)
-                _ui.update {
-                    it.copy(fen = board.fen, moves = it.moves + botMove.san,
-                        lastMove = botMove.from to botMove.to, isMyTurn = true)
+                try {
+                    board.doMove(botMove)
+                    val san = botMove.san ?: botMove.toString()
+                    gameRepository.applyLocalMove(
+                        gameId, botMove.from.value(), botMove.to.value(),
+                        botMove.promotion.toPromotionType()?.name   // "QUEEN", not "WHITE_QUEEN"/"NONE"
+                    )
+
+                    if (board.isMated) {
+                        val winner = if (board.sideToMove == Side.WHITE) PieceColor.BLACK else PieceColor.WHITE
+                        gameRepository.finishLocal(gameId, winner, "checkmate")
+                        _ui.update {
+                            it.copy(
+                                fen = board.fen,
+                                moves = it.moves + san,
+                                lastMove = botMove.from to botMove.to,
+                                isMyTurn = false,
+                                finished = true,
+                                status = GameStatus.FINISHED,
+                                resultWinner = winner,
+                                resultReason = "checkmate"
+                            )
+                        }
+                    } else {
+                        _ui.update {
+                            it.copy(
+                                fen = board.fen,
+                                moves = it.moves + san,
+                                lastMove = botMove.from to botMove.to,
+                                isMyTurn = true
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    _ui.update { it.copy(error = "Ошибка хода бота: ${e.message}", isMyTurn = true) }
                 }
             }
         }
