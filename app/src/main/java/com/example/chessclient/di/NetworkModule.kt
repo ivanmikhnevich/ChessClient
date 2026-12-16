@@ -1,5 +1,6 @@
 package com.example.chessclient.di
 
+import com.example.chessclient.data.local.TokenStorage
 import com.example.chessclient.data.remote.*
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import dagger.Module

@@ -6,6 +6,7 @@ import com.example.chessclient.data.remote.dto.*
 import com.example.chessclient.di.RefreshClient
 import com.example.chessclient.domain.model.AuthState
 import com.example.chessclient.data.local.TokenStorage
+import com.example.chessclient.data.remote.Gateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

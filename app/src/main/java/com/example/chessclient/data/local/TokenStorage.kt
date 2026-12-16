@@ -15,12 +15,15 @@ import javax.inject.Singleton
 @Singleton
 class TokenStorage @Inject constructor(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context) {
 
-    private val prefs: SharedPreferences = EncryptedSharedPreferences.create(
-        ctx, "secure_tokens",
-        MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    private val prefs: SharedPreferences by lazy {
+        EncryptedSharedPreferences.create(
+            ctx, "secure_tokens",
+            MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
 
     /**
      * Emits when an existing session was dropped from outside the UI (refresh token rejected, guest token
